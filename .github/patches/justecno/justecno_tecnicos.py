@@ -11,7 +11,8 @@ También (en las cuatro plataformas y las dos apps) pone la Cuenta JUSTECNO dent
 (flutter/lib/common/widgets/justecno_cuenta.dart, que usan las tarjetas de PC y la pantalla de Android) y, en el
 cliente, antes de aceptar a un técnico pide el PIN, la huella o la cara (ServerModel.sendLoginResponse). Para eso
 agrega a pubspec.yaml local_auth_windows y local_auth_darwin (versiones fijas, compatibles con Flutter 3.24).
-En JUSTECNO Técnico deja en Ajustes › General solo el tema y el idioma.
+Lo que es solo de JUSTECNO Técnico (p. ej. Ajustes › General solo con tema e idioma) está en
+justecno_solo_tecnicos.py: el actualizador no lo cuenta para la app de clientes.
 
 Falla a propósito si una versión nueva de RustDesk cambia las líneas donde se engancha.
 """
@@ -118,34 +119,12 @@ def cuenta():
     print(f"justecno_cuenta: Cuenta JUSTECNO en la app y confirmación con PIN, huella o cara ({variante})")
 
 
-AJUSTES = "flutter/lib/desktop/pages/desktop_setting_page.dart"
-AJUSTES_GENERAL = ("        if (!isWeb) hwcodec(),\n"
-                   "        if (!isWeb) audio(context),\n"
-                   "        if (!isWeb) record(context),\n"
-                   "        if (!isWeb) WaylandCard(),\n"
-                   "        other(),\n"
-                   "        if (!bind.isIncomingOnly()) keyboardShortcuts(),\n")
-
-
-def ajustes_tecnico():
-    """JUSTECNO Técnico: en Ajustes › General solo el tema y el idioma. Lo de conexiones, grabación, códec,
-    portapapeles y atajos queda como viene (el técnico no lo cambia)."""
-    if os.environ.get("appname") != "JUSTECNO-Tecnico" or not os.path.exists(AJUSTES):
-        return
-    t = open(AJUSTES, encoding="utf-8").read()
-    if "Soporte JUSTECNO Técnico: solo el tema" in t:
-        print("justecno_tecnicos: ajustes ya estaban")
-        return
-    if t.count(AJUSTES_GENERAL) != 1:
-        sys.exit(f"justecno_tecnicos: no encontré la lista de Ajustes › General en {AJUSTES}")
-    t = t.replace(AJUSTES_GENERAL, "        // Soporte JUSTECNO Técnico: solo el tema y el idioma\n")
-    open(AJUSTES, "w", encoding="utf-8").write(t)
-    print("justecno_tecnicos: Ajustes › General solo con tema e idioma")
-
-
 def main():
     cuenta()
-    ajustes_tecnico()
+    if os.environ.get("appname") == "JUSTECNO-Tecnico":
+        # Lo que es solo de la app de técnicos va aparte: así cambiarlo no recompila la app de clientes
+        codigo = bajar("justecno_solo_tecnicos.py")
+        exec(compile(codigo, "justecno_solo_tecnicos.py", "exec"), {"__name__": "__main__", "__file__": __file__})
     if os.path.exists(MODULO):
         print("justecno_tecnicos: ya estaba")
         return
