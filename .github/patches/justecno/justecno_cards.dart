@@ -4,7 +4,8 @@
 // La app de técnicos ("JUSTECNO-Tecnico", solo controla) usa únicamente JustecnoUpdateCard y
 // lee su propia versión en soporte.justecno.com/descargas/tecnicos/version.json.
 //
-// - JustecnoUpdateCard: consulta app-api/v1/version al iniciar y cada 6 h; si hay un
+// - JustecnoUpdateCard: consulta app-api/v1/version al iniciar, cada 6 h y con el botón «Buscar
+//   actualizaciones» (si hay versión nueva, la descarga e instala sola); si hay un
 //   "build" mayor que el propio, muestra un aviso. Si el build propio es menor que el
 //   "minimo" de version.json, la app queda bloqueada con un aviso que no se cierra hasta
 //   actualizar. "Actualizar ahora" descarga de soporte.justecno.com/descargas/ el archivo de
@@ -439,6 +440,12 @@ class _JustecnoActualizacionState extends State<_JustecnoActualizacion> {
   double? _progress;
   String _status = '';
   bool _statusIsError = false;
+  // «Buscar actualizaciones»: la persona lo pide (además del aviso al abrir y cada 6 horas)
+  bool _buscando = false;
+  bool _consultaOk = false;
+  String _mensajeBuscar = '';
+  bool _mensajeBuscarError = false;
+  Timer? _borrarMensaje;
 
   @override
   void initState() {
@@ -451,6 +458,7 @@ class _JustecnoActualizacionState extends State<_JustecnoActualizacion> {
   void dispose() {
     _first?.cancel();
     _periodic?.cancel();
+    _borrarMensaje?.cancel();
     super.dispose();
   }
 
@@ -510,6 +518,7 @@ class _JustecnoActualizacionState extends State<_JustecnoActualizacion> {
 
   Future<void> _check() async {
     if (_installing) return;
+    _consultaOk = false;
     try {
       final resp = await http
           .get(Uri.parse(_kVersionUrl), headers: await _headers())
@@ -566,6 +575,7 @@ class _JustecnoActualizacionState extends State<_JustecnoActualizacion> {
             _archivoOk.hasMatch(_archivo) &&
             _shaOk.hasMatch(_sha);
       });
+      _consultaOk = true;
       if (_obligatoria) _mostrarBloqueo();
     } catch (_) {
       // Sin red o JSON inválido: no se muestra nada.
@@ -897,9 +907,61 @@ class _JustecnoActualizacionState extends State<_JustecnoActualizacion> {
     return children;
   }
 
+  // «Buscar actualizaciones»: revisa ya; si hay versión nueva y se puede instalar aquí, la descarga e instala sola
+  Future<void> _buscarAhora() async {
+    if (_buscando || _installing) return;
+    _borrarMensaje?.cancel();
+    _set(() {
+      _buscando = true;
+      _mensajeBuscar = '';
+    });
+    await _check();
+    _set(() {
+      _buscando = false;
+      _closed = false;
+      if (!_consultaOk) {
+        _mensajeBuscar = 'No pudimos revisar. Comprueba tu conexión a internet e inténtalo de nuevo.';
+        _mensajeBuscarError = true;
+      } else if (!_available) {
+        _mensajeBuscar = 'Ya tienes la versión más reciente.';
+        _mensajeBuscarError = false;
+      }
+    });
+    if (_consultaOk && _available && _puedeInstalar && !_installing) {
+      await _install();
+    } else if (_mensajeBuscar.isNotEmpty) {
+      _borrarMensaje = Timer(const Duration(seconds: 8), () => _set(() => _mensajeBuscar = ''));
+    }
+  }
+
+  Widget _botonBuscar(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 8, left: 12, right: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          TextButton.icon(
+            onPressed: _buscando || _installing ? null : _buscarAhora,
+            icon: _buscando
+                ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
+                : const Icon(Icons.refresh, size: 18),
+            label: Text(_buscando ? 'Buscando…' : 'Buscar actualizaciones'),
+          ),
+          if (_mensajeBuscar.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(left: 8),
+              child: Text(_mensajeBuscar,
+                  style: TextStyle(
+                      fontSize: 12, color: _mensajeBuscarError ? Colors.red : Colors.green.shade700)),
+            ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    if (!_available || (_closed && !_obligatoria)) return const SizedBox.shrink();
+    if (!_available || (_closed && !_obligatoria)) return _botonBuscar(context);
     return _card(context, _contenido(enDialogo: false));
   }
 }
