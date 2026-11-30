@@ -19,6 +19,7 @@ solo para la app de clientes ("Soporte JUSTECNO").
      Desde 1.5.3.2 la app descarga el .apk ella misma y abre el instalador de Android. Si no tiene el permiso
      "Instalar apps desconocidas", abre esa pantalla de Ajustes (solo de esta app); al volver con el permiso
      activado, la actualización sigue sola. Si algo falla, abre la descarga en el navegador como antes.
+     Botón «Buscar actualizaciones»: revisa en el momento y, si hay versión nueva, la descarga e instala sola.
      (AndroidManifest: REQUEST_INSTALL_PACKAGES y un FileProvider; MainActivity: método "jt_instalar_apk".)
   5. Inicio de sesión con la Cuenta JUSTECNO (como en PC), dentro de la app: correo y código de 6 números, o
      crear la cuenta ahí mismo (common/widgets/justecno_cuenta.dart, lo copia justecno_tecnicos.py). Con sesión,
@@ -106,21 +107,22 @@ class _JtActualizacionState extends State<JtActualizacion>
     }
   }
 
-  Future<void> _revisar() async {
+  // true si pudo preguntar al servidor
+  Future<bool> _revisar() async {
     try {
       final r = await jthttp.get(Uri.parse(_kJtVersionUrl), headers: {
         'User-Agent': 'SoporteJUSTECNO-Android (build $kJtBuild)',
         'Accept': 'application/json',
       }).timeout(const Duration(seconds: 15));
-      if (r.statusCode != 200) return;
+      if (r.statusCode != 200) return false;
       final d = jtconv.jsonDecode(jtconv.utf8.decode(r.bodyBytes));
-      if (d is! Map) return;
+      if (d is! Map) return false;
       final ps = d['plataformas'];
-      if (ps is! Map) return;
+      if (ps is! Map) return false;
       final p = ps['android'];
-      if (p is! Map) return;
+      if (p is! Map) return false;
       final build = p['build'];
-      if (build is! int) return;
+      if (build is! int) return false;
       final minimo = p['minimo'];
       var arm64 = true;
       try {
@@ -144,7 +146,7 @@ class _JtActualizacionState extends State<JtActualizacion>
       }
       final pagina = d['pagina'];
       final version = p['version'];
-      if (!mounted) return;
+      if (!mounted) return false;
       setState(() {
         _nueva = build > kJtBuild;
         _obligatoria =
@@ -155,8 +157,39 @@ class _JtActualizacionState extends State<JtActualizacion>
       });
       _cambio.value++;
       if (_obligatoria) _mostrarBloqueo();
+      return true;
     } catch (_) {
       // sin internet: no se muestra nada (nunca bloquea sin respuesta del servidor)
+      return false;
+    }
+  }
+
+  // «Buscar actualizaciones»: revisa ya; si hay versión nueva, la descarga e instala sola
+  bool _buscando = false;
+  String _mensajeBuscar = '';
+  bool _mensajeBuscarError = false;
+
+  Future<void> _buscarAhora() async {
+    if (_buscando || _descargando) return;
+    _set(() {
+      _buscando = true;
+      _mensajeBuscar = '';
+    });
+    final ok = await _revisar();
+    _set(() {
+      _buscando = false;
+      if (!ok) {
+        _mensajeBuscar = 'No pudimos revisar. Comprueba tu conexión a internet e inténtalo de nuevo.';
+        _mensajeBuscarError = true;
+      } else if (!_nueva) {
+        _mensajeBuscar = 'Ya tienes la versión más reciente.';
+        _mensajeBuscarError = false;
+      }
+    });
+    if (ok && _nueva) {
+      await _actualizar();
+    } else {
+      Future.delayed(const Duration(seconds: 8), () => _set(() => _mensajeBuscar = ''));
     }
   }
 
@@ -328,7 +361,27 @@ class _JtActualizacionState extends State<JtActualizacion>
 
   @override
   Widget build(BuildContext context) {
-    if (!_nueva) return const SizedBox.shrink();
+    if (!_nueva) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          TextButton.icon(
+            onPressed: _buscando ? null : _buscarAhora,
+            icon: _buscando
+                ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                : const Icon(Icons.refresh),
+            label: Text(_buscando ? 'Buscando…' : 'Buscar actualizaciones', style: const TextStyle(fontSize: 15)),
+          ),
+          if (_mensajeBuscar.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(left: 8),
+              child: Text(_mensajeBuscar,
+                  style: TextStyle(
+                      fontSize: 14, color: _mensajeBuscarError ? Colors.red : Colors.green.shade700)),
+            ),
+        ]),
+      );
+    }
     return PaddingCard(
       title: _obligatoria
           ? 'Esta versión ya no se puede usar'
